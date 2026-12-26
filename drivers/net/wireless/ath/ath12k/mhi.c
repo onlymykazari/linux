@@ -490,8 +490,10 @@ int ath12k_mhi_start(struct ath12k_pci *ab_pci)
 		goto out;
 
 	ret = ath12k_mhi_set_state(ab_pci, ATH12K_MHI_POWER_ON);
-	if (ret)
+	if (ret) {
+		ath12k_mhi_set_state(ab_pci, ATH12K_MHI_DEINIT);
 		goto out;
+	}
 
 	return 0;
 
