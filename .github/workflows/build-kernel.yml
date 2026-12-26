@@ -1,0 +1,100 @@
+name: Build Y900 Kernel
+
+on:
+  push:
+    branches: [y900/main]
+    tags: ["y900-*"]
+    paths:
+      - "y900/**"
+      - "drivers/net/wireless/ath/ath12k/**"
+      - ".github/workflows/build-kernel.yml"
+  workflow_dispatch:
+    inputs:
+      localversion:
+        description: "Kernel LOCALVERSION suffix"
+        required: false
+        type: string
+        default: "-loom10-omarchy1"
+      publish_release:
+        description: "Publish artifacts as a GitHub Release"
+        required: false
+        type: boolean
+        default: false
+      release_tag:
+        description: "Release tag (used when publish_release=true)"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build Y900 arm64 kernel (LLVM + Rust)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Maximize free runner disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq \
+            llvm lld clang libssl-dev libelf-dev libclang-dev pkg-config kmod \
+            bc bison flex make cpio zstd gzip python3 curl ca-certificates xz-utils
+
+      - name: Install Rust toolchain & bindgen-cli
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable --component rust-src
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.cargo/bin:$PATH"
+          cargo install --locked bindgen-cli
+          rustc --version
+          bindgen --version
+          make ARCH=arm64 LLVM=1 rustavailable
+
+      - name: Build kernel & modules
+        env:
+          Y900_PORTABLE_ROOT_ID: "1"
+          LOCALVERSION: ${{ inputs.localversion || '-loom10-omarchy1' }}
+        run: |
+          export PATH="$HOME/.cargo/bin:$PATH"
+          OUT="$GITHUB_WORKSPACE/out" bash y900/build-kernel.sh
+
+      - name: Verify audio module & SHA256SUMS
+        run: |
+          cd "$GITHUB_WORKSPACE/out"
+          sha256sum -c SHA256SUMS
+          TMP=$(mktemp -d)
+          tar -xzf modules.tar.gz -C "$TMP"
+          Q6=$(find "$TMP" -name 'snd-q6apm.ko' | head -n 1)
+          test -n "$Q6"
+          if strings "$Q6" | grep -q 'skt_stereo_send_oob'; then
+            echo "ERROR: private skt_stereo_send_oob leaked into snd-q6apm.ko" >&2
+            exit 1
+          fi
+          rm -rf "$TMP"
+          echo "Verification passed: in-tree snd-q6apm.ko clean"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: y900-kernel-${{ inputs.localversion || '-loom10-omarchy1' }}
+          path: out/*
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        if: inputs.publish_release || startsWith(github.ref, 'refs/tags/y900-')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.release_tag || (startsWith(github.ref, 'refs/tags/') && github.ref_name) || format('y900-kernel-{0}', github.run_number) }}
+          name: "Y900 Kernel (${{ inputs.localversion || '-loom10-omarchy1' }})"
+          files: out/*
