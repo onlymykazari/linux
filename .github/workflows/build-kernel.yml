@@ -64,6 +64,7 @@ jobs:
       - name: Build kernel & modules
         env:
           Y900_PORTABLE_ROOT_ID: "1"
+          Y900_AUDIO_INPUTS: "/nonexistent"
           LOCALVERSION: ${{ inputs.localversion || '-loom10-omarchy1' }}
         run: |
           export PATH="$HOME/.cargo/bin:$PATH"
