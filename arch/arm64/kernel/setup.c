@@ -184,6 +184,12 @@ static void __init setup_machine_fdt(phys_addr_t dt_phys)
 		memblock_reserve(dt_phys, size);
 #ifdef CONFIG_Y900_ACM_DIAG_DTB
 	if (dt_virt) {
+		int chosen = fdt_path_offset(dt_virt, "/chosen");
+
+		if (chosen >= 0 &&
+		    fdt_getprop(dt_virt, chosen, "linux,uefi-system-table", NULL)) {
+			pr_info("Y900: UEFI boot detected; using bootloader FDT directly\n");
+		} else {
 		int result = y900_acm_merge_fdt(dt_virt, y900_acm_dtb_begin,
 					       y900_acm_fdt, sizeof(y900_acm_fdt));
 
@@ -196,6 +202,7 @@ static void __init setup_machine_fdt(phys_addr_t dt_phys)
 		size = fdt_totalsize(y900_acm_fdt);
 		memblock_reserve(dt_phys, size);
 		pr_info("Y900: FDT_READY bytes=%d firmware_memory_preserved\n", size);
+		}
 	}
 #endif
 
