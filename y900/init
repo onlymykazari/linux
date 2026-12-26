@@ -27,7 +27,7 @@ mount -t sysfs sysfs /sys || fail sysfs
 mount -t devtmpfs devtmpfs /dev || fail devtmpfs
 mkdir -p /dev/pts /run /newroot /sys/kernel/config
 mount -t devpts devpts /dev/pts 2>/dev/null
-mount -t tmpfs tmpfs /run
+mount -t tmpfs -o mode=0755 tmpfs /run
 mount -t configfs configfs /sys/kernel/config 2>/dev/null
 
 echo "Y900 Arch bring-up initramfs (identity checked)"
@@ -79,15 +79,31 @@ modprobe -v phy_qcom_qmp_ufs || fail "modprobe phy_qcom_qmp_ufs failed"
 modprobe -v qcom_ice || fail "modprobe qcom_ice failed"
 modprobe -v ufs_qcom || fail "modprobe ufs_qcom failed"
 
-find_userdata() {
+find_part_by_name() {
+    want=$1
     for ue in /sys/class/block/*/uevent; do
         [ -r "$ue" ] || continue
-        grep -qx 'PARTNAME=userdata' "$ue" || continue
+        grep -qx "PARTNAME=$want" "$ue" || continue
         node=${ue%/uevent}
         name=${node##*/}
         [ -b "/dev/$name" ] || continue
         echo "$name"
         return 0
+    done
+    return 1
+}
+
+rootpart_override=$(sed -n 's/.*y900\.rootpart=\([^ ]*\).*/\1/p' /proc/cmdline 2>/dev/null || true)
+
+find_userdata() {
+    if [ -n "$rootpart_override" ]; then
+        find_part_by_name "$rootpart_override"
+        return $?
+    fi
+    for cand in arch omarchy userdata; do
+        if find_part_by_name "$cand"; then
+            return 0
+        fi
     done
     return 1
 }

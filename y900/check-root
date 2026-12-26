@@ -7,7 +7,16 @@ check_device() {
     [ -b "$dev" ] && [ ! -L "$dev" ] || exit 10
     number=$(cat "$node/dev")
     [ "$(stat -c '%t:%T' "$dev")" = "$(printf '%x:%x' "${number%:*}" "${number#*:}")" ] || exit 11
-    grep -qx 'PARTNAME=userdata' "$node/uevent" || exit 12
+    partname=$(sed -n 's/^PARTNAME=//p' "$node/uevent")
+    rootpart_override=$(sed -n 's/.*y900\.rootpart=\([^ ]*\).*/\1/p' /proc/cmdline 2>/dev/null || true)
+    if [ -n "$rootpart_override" ]; then
+        [ "$partname" = "$rootpart_override" ] || exit 12
+    else
+        case "$partname" in
+            userdata|arch|omarchy) ;;
+            *) exit 12 ;;
+        esac
+    fi
     # SKU-neutral geometry: 12+256 and 16+512 have different userdata
     # start/size; only require a real, non-empty, unmounted non-userdata?
     # partition named userdata (strict builds still bind PARTUUID+ext4 UUID).

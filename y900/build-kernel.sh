@@ -4,6 +4,7 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
 OUT=${OUT:-$ROOT/artifacts}
+LOCALVERSION=${LOCALVERSION:--loom10-omarchy1}
 INIT=/tmp/loom10-initramfs.cpio.gz
 mkdir -p "$OUT"
 rm -rf /tmp/loom10-empty
@@ -17,55 +18,61 @@ scripts/config --file .config \
 	--disable DRM_NOUVEAU --disable DRM_AMDGPU --disable DRM_I915 --disable DRM_XE \
 	--disable DRM_RADEON --disable MLX4_CORE --disable MLX5_CORE \
 	--disable IWLWIFI --disable IWLMVM --disable SND_HDA --disable SND_HDA_INTEL \
-	--disable BTRFS_FS --disable XFS_FS --disable MEDIA_USB_SUPPORT
-make ARCH=arm64 LLVM=1 LOCALVERSION=-loom10 olddefconfig
+	--disable XFS_FS --disable MEDIA_USB_SUPPORT
+ARCH=arm64 scripts/kconfig/merge_config.sh -m .config y900/omarchy.fragment
+make ARCH=arm64 LLVM=1 LOCALVERSION="$LOCALVERSION" olddefconfig
 
 while IFS= read -r req; do
 	[[ "$req" == CONFIG_*=* ]] || continue
 	grep -Fqx "$req" .config || { echo "Missing kernel requirement: $req" >&2; exit 1; }
 done < y900/droidloom.fragment
 
-REL=$(make -s ARCH=arm64 LLVM=1 LOCALVERSION=-loom10 kernelrelease)
+while IFS= read -r req; do
+	[[ "$req" == CONFIG_*=* ]] || continue
+	grep -Fqx "$req" .config || { echo "Missing omarchy kernel requirement: $req" >&2; exit 1; }
+done < y900/omarchy.fragment
+
+REL=$(make -s ARCH=arm64 LLVM=1 LOCALVERSION="$LOCALVERSION" kernelrelease)
 echo "Building $REL"
 
-make -j"$(nproc)" ARCH=arm64 LLVM=1 LOCALVERSION=-loom10 qcom/sm8750-lenovo-y900-acm.dtb
-make -k -j"$(nproc)" ARCH=arm64 LLVM=1 LOCALVERSION=-loom10 vmlinux modules
+make -j"$(nproc)" ARCH=arm64 LLVM=1 LOCALVERSION="$LOCALVERSION" qcom/sm8750-lenovo-y900-acm.dtb
+make -k -j"$(nproc)" ARCH=arm64 LLVM=1 LOCALVERSION="$LOCALVERSION" vmlinux modules
 
 stage=$(mktemp -d /tmp/loom10-stage.XXXXXX)
 mkdir -p "$stage/usr/lib"
 ln -s usr/lib "$stage/lib"
-make -j"$(nproc)" ARCH=arm64 LLVM=1 LOCALVERSION=-loom10 INSTALL_MOD_PATH="$stage" INSTALL_MOD_STRIP=1 modules_install
+make -j"$(nproc)" ARCH=arm64 LLVM=1 LOCALVERSION="$LOCALVERSION" INSTALL_MOD_PATH="$stage" INSTALL_MOD_STRIP=1 modules_install
 lib="$stage/usr/lib/modules/$REL"
 [ -L "$lib/build" ] && unlink "$lib/build"
 
-make -j"$(nproc)" ARCH=arm64 LLVM=1 LOCALVERSION=-loom10 M="$ROOT/y900/sd" modules
+make -j"$(nproc)" ARCH=arm64 LLVM=1 LOCALVERSION="$LOCALVERSION" M="$ROOT/y900/sd" modules
 install -Dm644 y900/sd/tb522fu_sd.ko "$lib/extra/tb522fu_sd.ko"
-make -j"$(nproc)" ARCH=arm64 LLVM=1 LOCALVERSION=-loom10 M="$ROOT/y900/npu" modules
+make -j"$(nproc)" ARCH=arm64 LLVM=1 LOCALVERSION="$LOCALVERSION" M="$ROOT/y900/npu" modules
 install -Dm644 y900/npu/tb522fu-cdsp-enable.ko "$lib/extra/tb522fu-cdsp-enable.ko"
-make -j"$(nproc)" ARCH=arm64 LLVM=1 LOCALVERSION=-loom10 M="$ROOT/y900/iris" modules
+make -j"$(nproc)" ARCH=arm64 LLVM=1 LOCALVERSION="$LOCALVERSION" M="$ROOT/y900/iris" modules
 install -Dm644 y900/iris/tb522fu-iris-enable.ko "$lib/extra/tb522fu-iris-enable.ko"
-make -j"$(nproc)" ARCH=arm64 LLVM=1 LOCALVERSION=-loom10 M="$ROOT/y900/gaze" modules
+make -j"$(nproc)" ARCH=arm64 LLVM=1 LOCALVERSION="$LOCALVERSION" M="$ROOT/y900/gaze" modules
 install -Dm644 y900/gaze/tb522fu_gaze.ko "$lib/extra/tb522fu_gaze.ko"
-make -j"$(nproc)" ARCH=arm64 LLVM=1 LOCALVERSION=-loom10 M="$ROOT/y900/aon-cam" modules
+make -j"$(nproc)" ARCH=arm64 LLVM=1 LOCALVERSION="$LOCALVERSION" M="$ROOT/y900/aon-cam" modules
 install -Dm644 y900/aon-cam/tb522fu_aon_cam.ko "$lib/extra/tb522fu_aon_cam.ko"
 # Rear main OV13B10 sensor. Its DT graph is static in the board DTB, so the
 # module only needs to bind before qcom_camss is asked to build the media graph.
 # Keep CONFIG_VIDEO_OV13B10 disabled: the in-tree driver is ACPI-only and uses
 # the same i2c driver name, while this board needs the TXD module below.
-make -j"$(nproc)" ARCH=arm64 LLVM=1 LOCALVERSION=-loom10 M="$ROOT/y900/camera/rear-main" modules
+make -j"$(nproc)" ARCH=arm64 LLVM=1 LOCALVERSION="$LOCALVERSION" M="$ROOT/y900/camera/rear-main" modules
 install -Dm644 y900/camera/rear-main/tb522fu_rear_capture.ko "$lib/extra/tb522fu_rear_capture.ko"
 
 # Optional TB522FU stock audio modules. Proprietary SP bank/RE blobs are
 # private inputs and are not stored in this public tree. In-tree aw88461 and
 # sc8280xp patches are already part of the normal modules target.
 AUDIO_INPUTS=${Y900_AUDIO_INPUTS:-$ROOT/y900/audio/private}
-make -j"$(nproc)" ARCH=arm64 LLVM=1 LOCALVERSION=-loom10 M="$ROOT/y900/audio/vi" modules
+make -j"$(nproc)" ARCH=arm64 LLVM=1 LOCALVERSION="$LOCALVERSION" M="$ROOT/y900/audio/vi" modules
 install -Dm644 y900/audio/vi/tb522fu_vi.ko "$lib/extra/tb522fu_vi.ko"
 if [[ -f "$AUDIO_INPUTS/sp-bank.bin" && -f "$AUDIO_INPUTS/sp-re.bin" ]]; then
 	audio_tmp=$(mktemp -d /tmp/loom10-audio.XXXXXX)
 	cp -a y900/audio "$audio_tmp/audio"
 	cp "$AUDIO_INPUTS/sp-bank.bin" "$AUDIO_INPUTS/sp-re.bin" "$audio_tmp/audio/q6apm/"
-	make -j"$(nproc)" ARCH=arm64 LLVM=1 LOCALVERSION=-loom10 M="$audio_tmp/audio/q6apm" modules
+	make -j"$(nproc)" ARCH=arm64 LLVM=1 LOCALVERSION="$LOCALVERSION" M="$audio_tmp/audio/q6apm" modules
 	install -Dm644 "$audio_tmp/audio/q6apm/snd-q6apm.ko" "$lib/kernel/sound/soc/qcom/qdsp6/snd-q6apm.ko"
 	install -Dm644 "$audio_tmp/audio/q6apm/q6apm-dai.ko" "$lib/kernel/sound/soc/qcom/qdsp6/q6apm-dai.ko"
 	rm -rf "$audio_tmp"
@@ -93,7 +100,7 @@ else
 	python3 y900/mkinitramfs.py --ref /tmp/loom10-initramfs-base.cpio.gz --modules "$OUT/modules.tar.gz" --out "$INIT"
 fi
 
-make -j"$(nproc)" ARCH=arm64 LLVM=1 LOCALVERSION=-loom10 Image Image.gz
+make -j"$(nproc)" ARCH=arm64 LLVM=1 LOCALVERSION="$LOCALVERSION" Image Image.gz
 cp arch/arm64/boot/Image arch/arm64/boot/Image.gz "$OUT/"
 cp .config Module.symvers System.map "$OUT/"
 cp arch/arm64/boot/dts/qcom/sm8750-lenovo-y900-acm.dtb "$OUT/"
